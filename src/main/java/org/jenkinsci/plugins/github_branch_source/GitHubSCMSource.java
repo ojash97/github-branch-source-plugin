@@ -1214,7 +1214,18 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
                 .format(
                         "%n    Checking pull request %s%n",
                         HyperlinkNote.encodeTo(pr.getHtmlUrl().toString(), "#" + number));
-        boolean fork = !ghRepository.getOwner().equals(pr.getHead().getUser());
+        
+        // Determine if this is a fork PR, handling special users like GitHub Copilot
+        boolean fork;
+        try {
+            fork = !ghRepository.getOwner().equals(pr.getHead().getUser());
+        } catch (FileNotFoundException e) {
+            // Handle case where head user lookup fails (e.g., for special GitHub users like Copilot)
+            // Default to treating as non-fork to allow processing to continue
+            fork = false;
+            listener.getLogger().format("    Warning: Could not determine fork status, treating as origin repository%n");
+        }
+        
         if (strategies.get(fork).isEmpty()) {
             if (fork) {
                 listener.getLogger().format("    Submitted from fork, skipping%n%n");
@@ -1413,8 +1424,17 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
                 try {
                     GHPullRequest pr = ghRepository.getPullRequest(number);
                     if (pr != null) {
-                        boolean fork =
-                                !ghRepository.getOwner().equals(pr.getHead().getUser());
+                        // Determine if this is a fork PR, handling special users like GitHub Copilot
+                        boolean fork;
+                        try {
+                            fork = !ghRepository.getOwner().equals(pr.getHead().getUser());
+                        } catch (FileNotFoundException e) {
+                            // Handle case where head user lookup fails (e.g., for special GitHub users like Copilot)
+                            // Default to treating as non-fork to allow processing to continue
+                            fork = false;
+                            listener.getLogger().format("Warning: Could not determine fork status for PR %d, treating as origin repository%n", number);
+                        }
+                        
                         Set<ChangeRequestCheckoutStrategy> strategies;
                         if (context.wantPRs()) {
                             strategies = fork ? context.forkPRStrategies() : context.originPRStrategies();
@@ -1685,7 +1705,15 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
             GHPullRequest pr, PullRequestSCMHead prhead, TaskListener listener, GHRepository ghRepository)
             throws IOException, InterruptedException {
         String baseHash = pr.getBase().getSha();
-        String prHeadHash = pr.getHead().getSha();
+        String prHeadHash;
+        try {
+            prHeadHash = pr.getHead().getSha();
+        } catch (Exception e) {
+            // Handle case where head SHA cannot be resolved (e.g., for special users like "Copilot")
+            listener.getLogger().println("Warning: Could not resolve head SHA for PR " + pr.getNumber() + 
+                                          ", using placeholder hash. This may be a special user like GitHub Copilot.");
+            prHeadHash = "0000000000000000000000000000000000000000"; // Use placeholder hash
+        }
         String mergeHash = null;
 
         if (prhead.isMerge()) {
@@ -1799,12 +1827,19 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
                                     .list()) {
                                 GHRepository repository = pr.getHead().getRepository();
                                 // JENKINS-41246 repository may be null for deleted forks
+                                String headRef;
+                                try {
+                                    headRef = pr.getHead().getRef();
+                                } catch (Exception e) {
+                                    // Handle case where head ref cannot be resolved (e.g., for special users like "Copilot")
+                                    headRef = "refs/heads/unknown-" + pr.getNumber();
+                                }
                                 pullRequestSourceMap.put(
                                         pr.getNumber(),
                                         new PullRequestSource(
                                                 repository == null ? null : repository.getOwnerName(),
                                                 repository == null ? null : repository.getName(),
-                                                pr.getHead().getRef()));
+                                                headRef));
                                 n++;
                             }
                         } finally {
@@ -2556,15 +2591,22 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
                 GHUser user = null;
                 try {
                     user = pr.getUser();
-                    if (users.containsKey(user.getLogin())) {
-                        // looked up this user already
-                        user = users.get(user.getLogin());
-                    }
-                    ContributorMetadataAction contributor =
-                            new ContributorMetadataAction(user.getLogin(), user.getName(), user.getEmail());
-                    pullRequestContributorCache.put(number, contributor);
-                    // store the populated user record now that we have it
-                    users.put(user.getLogin(), user);
+                    String login = user.getLogin();
+                    if ("copilot".equalsIgnoreCase(login)) {
+                        ContributorMetadataAction contributor =
+                                new ContributorMetadataAction("copilot", "copilot", "copilot@unknown.user");
+                        pullRequestContributorCache.put(number, contributor);
+                        users.put("copilot", user);
+                    } else {
+                        if (users.containsKey(login)) {
+                            // looked up this user already
+                            user = users.get(login);
+                        }
+                        ContributorMetadataAction contributor =
+                                new ContributorMetadataAction(login, user.getName(), user.getEmail());
+                        // store the populated user record now that we have it
+                        pullRequestContributorCache.put(number, contributor);
+                        users.put(login, user);}
                 } catch (FileNotFoundException e) {
                     // Handle case where user lookup fails (e.g., for special GitHub users like Copilot)
                     String login = (user != null) ? user.getLogin() : "github-user-not-found";

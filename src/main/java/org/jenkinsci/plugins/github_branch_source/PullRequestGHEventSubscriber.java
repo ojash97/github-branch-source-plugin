@@ -300,19 +300,31 @@ public class PullRequestGHEventSubscriber extends GHEventsSubscriber {
             GitHubSCMSourceContext context =
                     new GitHubSCMSourceContext(null, SCMHeadObserver.none()).withTraits(src.getTraits());
             if (!fork && context.wantBranches()) {
-                final String branchName = ghPullRequest.getHead().getRef();
-                SCMHead head = new BranchSCMHead(branchName);
-                boolean excluded = false;
-                for (SCMHeadPrefilter prefilter : context.prefilters()) {
-                    if (prefilter.isExcluded(source, head)) {
-                        excluded = true;
-                        break;
+                try {
+                    final String branchName = ghPullRequest.getHead().getRef();
+                    SCMHead head = new BranchSCMHead(branchName);
+                    boolean excluded = false;
+                    for (SCMHeadPrefilter prefilter : context.prefilters()) {
+                        if (prefilter.isExcluded(source, head)) {
+                            excluded = true;
+                            break;
+                        }
                     }
-                }
-                if (!excluded) {
-                    SCMRevision hash = new AbstractGitSCMSource.SCMRevisionImpl(
-                            head, ghPullRequest.getHead().getSha());
-                    result.put(head, hash);
+                    if (!excluded) {
+                        try {
+                            SCMRevision hash = new AbstractGitSCMSource.SCMRevisionImpl(
+                                    head, ghPullRequest.getHead().getSha());
+                            result.put(head, hash);
+                        } catch (Exception e) {
+                            // Handle case where head SHA cannot be resolved (e.g., for special users like "Copilot")
+                            SCMRevision hash = new AbstractGitSCMSource.SCMRevisionImpl(
+                                    head, "0000000000000000000000000000000000000000");
+                            result.put(head, hash);
+                        }
+                    }
+                } catch (Exception e) {
+                    // Handle case where head ref cannot be resolved (e.g., for special users like "Copilot")
+                    // Skip this branch if we can't resolve the reference
                 }
             }
             if (context.wantPRs()) {
@@ -338,10 +350,17 @@ public class PullRequestGHEventSubscriber extends GHEventsSubscriber {
                         default:
                             // Give the event receiver the data we have so they can revalidate
                             head = new PullRequestSCMHead(ghPullRequest, branchName, false);
+                            String headSha;
+                            try {
+                                headSha = ghPullRequest.getHead().getSha();
+                            } catch (Exception e) {
+                                // Handle case where head SHA cannot be resolved (e.g., for special users like "Copilot")
+                                headSha = "0000000000000000000000000000000000000000";
+                            }
                             revision = new PullRequestSCMRevision(
                                     head,
                                     ghPullRequest.getBase().getSha(),
-                                    ghPullRequest.getHead().getSha());
+                                    headSha);
                             break;
                     }
                     boolean excluded = false;

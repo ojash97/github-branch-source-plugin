@@ -84,7 +84,14 @@ public class PullRequestSCMHead extends SCMHead implements ChangeRequestSCMHead2
         GHRepository repository = pr.getHead().getRepository(); // may be null for deleted forks JENKINS-41246
         this.sourceOwner = repository == null ? null : repository.getOwnerName();
         this.sourceRepo = repository == null ? null : repository.getName();
-        this.sourceBranch = pr.getHead().getRef();
+        String tempSourceBranch;
+        try {
+            tempSourceBranch = pr.getHead().getRef();
+        } catch (Exception e) {
+            // Handle case where head ref cannot be resolved (e.g., for special users like "Copilot")
+            tempSourceBranch = "refs/heads/unknown-" + pr.getNumber();
+        }
+        this.sourceBranch = tempSourceBranch;
 
         if (pr.getRepository().getOwnerName().equalsIgnoreCase(sourceOwner)) {
             this.origin = SCMHeadOrigin.DEFAULT;
