@@ -2566,13 +2566,17 @@ public class GitHubSCMSource extends AbstractGitSCMSource {
                     // store the populated user record now that we have it
                     users.put(user.getLogin(), user);
                 } catch (FileNotFoundException e) {
-                    // If file not found for user, warn but keep going
+                    // Handle case where user lookup fails (e.g., for special GitHub users like Copilot)
+                    String login = (user != null) ? user.getLogin() : "github-user-not-found";
                     request.listener()
                             .getLogger()
                             .format(
-                                    "%n  Could not find user %s for pull request %d.%n",
-                                    user == null ? "null" : user.getLogin(), number);
-                    throw new WrappedException(e);
+                                    "%n  Warning: Could not find user %s for pull request %d (continuing scan)%n",
+                                    login, number);
+                    // Create contributor metadata with limited info to allow scan to continue
+                    ContributorMetadataAction contributor = 
+                            new ContributorMetadataAction(login, null, null);
+                    pullRequestContributorCache.put(number, contributor);
                 } catch (IOException e) {
                     throw new WrappedException(e);
                 }

@@ -26,6 +26,7 @@ package org.jenkinsci.plugins.github_branch_source;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.model.InvisibleAction;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URL;
 import jenkins.scm.api.SCMHead;
@@ -52,7 +53,17 @@ final class PullRequestAction extends InvisibleAction {
         number = pr.getNumber();
         url = pr.getHtmlUrl();
         title = pr.getTitle();
-        userLogin = pr.getUser().getLogin();
+        
+        // Handle GitHub Copilot and other special users that might not exist in the API
+        String tempUserLogin;
+        try {
+            tempUserLogin = pr.getUser().getLogin();
+        } catch (FileNotFoundException e) {
+            // Handle case where user lookup fails (e.g., for special GitHub users like Copilot)
+            tempUserLogin = "github-user-not-found";
+        }
+        userLogin = tempUserLogin;
+        
         baseRef = pr.getBase().getRef();
     }
 
